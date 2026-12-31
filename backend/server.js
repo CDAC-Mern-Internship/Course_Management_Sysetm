@@ -8,12 +8,14 @@ const staffRoutes = require('./routes/staffRoutes')
 const authRoutes = require('./routes/authRoutes')
 const courseRoutes=require('./routes/courseRoutes') 
 const moduleRoutes=require('./routes/moduleRoutes') 
+const teachingRoutes=require('./routes/teaching_logRoutes')
 
 //used routers
 app.use("/staff", staffRoutes)
 app.use("/auth", authRoutes)
 app.use("/course",courseRoutes)
-app.use("/modules",moduleRoutes)
+app.use("/module",moduleRoutes)
+app.use("/teaching",teachingRoutes)
 
 
 //start and listen server
