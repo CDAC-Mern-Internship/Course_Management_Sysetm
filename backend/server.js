@@ -5,9 +5,12 @@ app.use(express.json())
 
 // Import routers
 const staffRoutes = require('./routes/staffRoutes')
+const authRoutes = require('./routes/authRoutes')
 
 //used routers
 app.use("/staff", staffRoutes)
+app.use("/auth", authRoutes)
+
 
 
 //start and listen server
