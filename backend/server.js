@@ -1,0 +1,18 @@
+const express = require('express')
+const dotenv = require('dotenv').config()
+const app = express()
+app.use(express.json())
+
+// Import routers
+const staffRoutes = require('./routes/staffRoutes')
+
+//used routers
+app.use("/staff", staffRoutes)
+
+
+//start and listen server
+app.listen(process.env.PORT, (err) => {
+
+    console.log(`Server started at port ${process.env.PORT}`)
+
+})
