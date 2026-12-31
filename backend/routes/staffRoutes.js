@@ -5,6 +5,7 @@ const db = require('../utils/dbConnection')
 const router = express.Router()
 const app = (express.json())
 const jwt=require('jsonwebtoken')
+const {authenticate} = require('../middleware/authMiddleware')
 
 router.post("/add", async (req, res) => {
 
