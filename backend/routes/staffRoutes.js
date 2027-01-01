@@ -99,7 +99,7 @@ router.delete("/deactivate/:user_id", authenticate, authorize('Admin'), async (r
 
 })
 
-http://localhost:4444/staff/activate/13
+//http:localhost:4444/staff/activate/13
 // ACTIVATE STAFF - Admin only
 router.put("/activate/:user_id", authenticate, authorize('Admin'), async (req, res) => {
 
