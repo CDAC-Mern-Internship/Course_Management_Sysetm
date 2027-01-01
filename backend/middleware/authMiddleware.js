@@ -1,3 +1,4 @@
+
 const jwt = require('jsonwebtoken')
 const {success, error} = require('../utils/util')
 
@@ -20,11 +21,11 @@ const authenticate = (req, res, next) => {
 
 }
 
-const authorize = (role) => {
+const authorize = (...roles) => {
 
     return (req, res, next) => {
 
-        if (req.user.role !== role) {
+        if (!roles.includes(req.user.role)) {
             res.json(error("Access denied"))
             return
         }
