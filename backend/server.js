@@ -10,6 +10,7 @@ const courseRoutes=require('./routes/courseRoutes')
 const moduleRoutes=require('./routes/moduleRoutes') 
 const teachingRoutes=require('./routes/teaching_logRoutes')
 const scheduleRoutes=require('./routes/scheduleRoutes')
+const weeklyRoutes=require('./routes/weekly_scheduleRoutes')
 
 //used routers
 app.use("/staff", staffRoutes)
@@ -18,6 +19,7 @@ app.use("/course",courseRoutes)
 app.use("/module",moduleRoutes)
 app.use("/teaching",teachingRoutes)
 app.use("/schedule",scheduleRoutes)
+app.use("/weekly",weeklyRoutes)
 
 
 
