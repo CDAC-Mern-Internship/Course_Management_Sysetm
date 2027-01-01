@@ -1,186 +1,212 @@
 
 const express = require('express')
 const router = express.Router()
+
 const db = require('../utils/dbConnection')
+const { success, error } = require('../utils/util')
 
-const allowedStatus = ["Pending", "Ongoing", "Completed"]
+const { authenticate, authorize } =
+    require('../middleware/authMiddleware')
+
+// Allowed status according to your MySQL ENUM
+const allowedStatus = ["upcoming", "ongoing", "completed"]
 
 
-// 1. GET ALL MODULES
-//--------------------------------------------------------------------------------------------------
-//http://localhost:4444/modules
-router.get('/', async (req, res) => {
+// 1. ADD MODULE - ADMIN ONLY
+// METHOD: POST
+// URL: http://localhost:4444/module/add
+// BODY:
+// {
+//     "courseId": 5,
+//     "moduleName": "Introduction to Dart",
+//     "description": "Dart programming fundamentals",
+//     "plannedHours": 20,
+//     "status": "upcoming"
+// }
+
+router.post('/add', authenticate, authorize('Admin'), async (req, res) => {
     try {
-        const sql = "SELECT * FROM modules"
-        const [result] = await db.execute(sql)
+        const {
+            courseId,
+            moduleName,
+            description,
+            plannedHours,
+            status
+        } = req.body
 
-        res.json({
-            status: "success",
-            data: result
-        })
-    }
-    catch (err) {
-        res.json({
-            status: "error",
-            message: err.message
-        })
-    }
-})
+        if (!courseId || !moduleName || plannedHours === undefined)
+            return res.status(400).json(error("Required fields are missing"))
 
-
-// 2. GET MODULE BY ID
-//-------------------------------------------------------------------------------------------------------------------------
-//http://localhost:4444/modules/1
-router.get('/:id', async (req, res) => {
-    try {
-        const sql = "SELECT * FROM modules WHERE module_id = ?"
-        const [result] = await db.execute(sql, [req.params.id])
-
-        if (result.length === 0)
-            return res.json({ status: "error", message: "Module not found" })
-
-        res.json({ status: "success", data: result[0] })
-    }
-    catch (err) {
-        res.json({ status: "error", message: err.message })
-    }
-})
-
-
-// 3. INSERT MODULE
-//----------------------------------------------------------------------------------------------------------------------------
-/* http://localhost:5000/modules
-    {
-    "course_id": 1,
-    "module_name": "React JS",
-    "description": "Introduction to React",
-    "planned_hours": 30,
-    "status": "Pending"
-}
-*/
-router.post('/', async (req, res) => {
-    try {
-        const { course_id, module_name, description, planned_hours, status } = req.body
-
-        if (!course_id || !module_name || planned_hours === undefined)
-            return res.json({ status: "error", message: "Required fields are missing" })
-
-        if (Number(planned_hours) < 0 || !Number.isFinite(Number(planned_hours)))
-            return res.json({ status: "error", message: "Invalid planned hours" })
+        if (!Number.isFinite(Number(plannedHours)) || Number(plannedHours) <= 0)
+            return res.status(400).json(error("Invalid planned hours"))
 
         if (status && !allowedStatus.includes(status))
-            return res.json({ status: "error", message: "Invalid status" })
+            return res.status(400).json(error("Invalid status"))
 
-        const sql = `INSERT INTO modules
-        (course_id, module_name, description, planned_hours, status)
-        VALUES (?, ?, ?, ?, ?)`
-
-        const [result] = await db.execute(sql, [
-            course_id, module_name, description || null,
-            planned_hours, status || "Pending"
-        ])
-
-        res.json({
-            status: "success",
-            message: "Module inserted successfully",
-            module_id: result.insertId
-        })
-    }
-    catch (err) {
-        res.json({ status: "error", message: err.message })
-    }
-})
-
-//-----------------------------------------------------------------------------------------------------------------
-// 4. UPDATE COMPLETE MODULE
-/*http://localhost:4444/modules/1
-{
-    "course_id": 1,
-    "module_name": "Advanced React",
-    "description": "Advanced React Concepts",
-    "planned_hours": 40,
-    "status": "Ongoing"
-}
-*/
-router.put('/:id', async (req, res) => {
-    try {
-        const { course_id, module_name, description, planned_hours, status } = req.body
-
-        if (!course_id || !module_name || planned_hours === undefined || !status)
-            return res.json({ status: "error", message: "All fields are required" })
-
-        if (!Number.isFinite(Number(planned_hours)) || Number(planned_hours) < 0)
-            return res.json({ status: "error", message: "Invalid planned hours" })
-
-        if (!allowedStatus.includes(status))
-            return res.json({ status: "error", message: "Invalid status" })
-
-        const sql = `UPDATE modules SET
-        course_id=?, module_name=?, description=?,
-        planned_hours=?, status=?
-        WHERE module_id=?`
+        const sql = `
+            INSERT INTO modules
+            (course_id, module_name, description, planned_hours, status)
+            VALUES (?, ?, ?, ?, ?)
+        `
 
         const [result] = await db.execute(sql, [
-            course_id, module_name, description || null,
-            planned_hours, status, req.params.id
+            courseId,
+            moduleName,
+            description || null,
+            plannedHours,
+            status || "upcoming"
+        ])
+
+        res.json(success({
+            message: "Module created successfully",
+            moduleId: result.insertId
+        }))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 2. GET ALL MODULES - ADMIN AND STAFF
+// METHOD: GET
+// URL: http://localhost:4444/module/all
+
+router.get('/all', authenticate, authorize('Admin', 'Staff'), async (req, res) => {
+    try {
+        const sql = "SELECT * FROM modules"
+
+        const [result] = await db.execute(sql)
+
+        if (result.length === 0)
+            return res.status(404).json(error("No modules found"))
+
+        res.json(success(result))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 3. GET MODULES BY COURSE ID - ADMIN AND STAFF
+// METHOD: GET
+// URL: http://localhost:4444/module/course/5
+
+router.get('/course/:courseId', authenticate, authorize('Admin', 'Staff'), async (req, res) => {
+    try {
+        const sql = "SELECT * FROM modules WHERE course_id = ?"
+
+        const [result] = await db.execute(sql, [req.params.courseId])
+
+        if (result.length === 0)
+            return res.status(404).json(error("No modules found for this course"))
+
+        res.json(success(result))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 4. GET MODULE BY ID - ADMIN AND STAFF
+// METHOD: GET
+// URL: http://localhost:4444/module/6
+
+router.get('/:moduleId', authenticate, authorize('Admin', 'Staff'), async (req, res) => {
+    try {
+        const sql = "SELECT * FROM modules WHERE module_id = ?"
+
+        const [result] = await db.execute(sql, [req.params.moduleId])
+
+        if (result.length === 0)
+            return res.status(404).json(error("Module not found"))
+
+        res.json(success(result[0]))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 5. UPDATE MODULE - ADMIN ONLY
+// METHOD: PUT
+// URL: http://localhost:4444/module/6
+// BODY:
+// {
+//     "moduleName": "Dart Programming Advanced",
+//     "description": "Advanced Dart concepts and asynchronous programming",
+//     "plannedHours": 25,
+//     "status": "ongoing"
+// }
+
+router.put('/:moduleId', authenticate, authorize('Admin'), async (req, res) => {
+    try {
+        const {
+            moduleName,
+            description,
+            plannedHours,
+            status
+        } = req.body
+
+        if (!moduleName || plannedHours === undefined || !status)
+            return res.status(400).json(error("All required fields are missing"))
+
+        if (!Number.isFinite(Number(plannedHours)) || Number(plannedHours) <= 0)
+            return res.status(400).json(error("Invalid planned hours"))
+
+        if (!allowedStatus.includes(status))
+            return res.status(400).json(error("Invalid status"))
+
+        const sql = `
+            UPDATE modules SET
+            module_name = ?,
+            description = ?,
+            planned_hours = ?,
+            status = ?
+            WHERE module_id = ?
+        `
+
+        const [result] = await db.execute(sql, [
+            moduleName,
+            description || null,
+            plannedHours,
+            status,
+            req.params.moduleId
         ])
 
         if (result.affectedRows === 0)
-            return res.json({ status: "error", message: "Module not found" })
+            return res.status(404).json(error("Module not found"))
 
-        res.json({ status: "success", message: "Module updated successfully" })
+        res.json(success("Module updated successfully"))
     }
     catch (err) {
-        res.json({ status: "error", message: err.message })
+        res.status(500).json(error(err.message))
     }
 })
 
 
-//--------------------------------------------------------------------------------------------
-// 5. PATCH MODULE STATUS
-/*http://localhost:4444/modules/1
-{
-    "status": "Completed"
-}
-*/
-router.patch('/:id', async (req, res) => {
+// 6. DELETE MODULE - ADMIN ONLY
+// METHOD: DELETE
+// URL: http://localhost:4444/module/6
+
+router.delete('/:moduleId', authenticate, authorize('Admin'), async (req, res) => {
     try {
-        const { status } = req.body
+        const sql = "DELETE FROM modules WHERE module_id = ?"
 
-        if (!allowedStatus.includes(status))
-            return res.json({ status: "error", message: "Invalid status" })
-
-        const sql = "UPDATE modules SET status=? WHERE module_id=?"
-        const [result] = await db.execute(sql, [status, req.params.id])
+        const [result] = await db.execute(sql, [req.params.moduleId])
 
         if (result.affectedRows === 0)
-            return res.json({ status: "error", message: "Module not found" })
+            return res.status(404).json(error("Module not found"))
 
-        res.json({ status: "success", message: "Module status updated successfully" })
+        res.json(success("Module deleted successfully"))
     }
     catch (err) {
-        res.json({ status: "error", message: err.message })
+        res.status(500).json(error(err.message))
     }
 })
 
 
-//--------------------------------------------------------------------------------
-//6. DELETE MODULE
-//http://localhost:4444/modules/1
-router.delete('/:id', async (req, res) => {
-    try {
-        const sql = "DELETE FROM modules WHERE module_id=?"
-        const [result] = await db.execute(sql, [req.params.id])
-
-        if (result.affectedRows === 0)
-            return res.json({ status: "error", message: "Module not found" })
-
-        res.json({ status: "success", message: "Module deleted successfully" })
-    }
-    catch (err) {
-        res.json({ status: "error", message: err.message })
-    }
-})
-
-//--------------------------------------export all routes---------------------------------------------
 module.exports = router
