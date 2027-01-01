@@ -1,200 +1,390 @@
 
-const express=require('express')
-const db=require('../utils/dbConnection')
-const dotenv=require('dotenv')
-dotenv.config()
+const express = require('express')
+const db = require('../utils/dbConnection')
 
-const {success,error}=require('../utils/util')
+const { success, error } = require('../utils/util')
+const { authenticate, authorize } = require('../middleware/authMiddleware')
 
-const router=express.Router()
+const router = express.Router()
 
-//----------------------------------------------------------------------------------------------------------
-// GET all teaching logs
-// testing URL ----> http://localhost:4444/teaching
-router.get('/',async(req,res)=>{
-    try{
-        const sql='select * from teaching_logs';
-        const [rows]=await db.execute(sql);
-
-        if(rows[0])
-            res.json(success(rows))
-        else
-            res.json(error("Teaching log data not found"))
-    }
-    catch(err)
-    {
-        res.json(error(err.message))
-    }
-})
-
-//-------------------------------------------------------------------------------------------------------------
-// POST new teaching log
-/* http://localhost:4444/teaching
-{
-    "schedule_id": 4,
-    "staff_id": 2,
-    "topics_covered": "Introduction to Java",
-    "actual_start_time": "10:00:00",
-    "actual_end_time": "12:00:00",
-    "hours_completed": 2,
-    "remarks": "Completed successfully",
-    "status": "pending"
+// Get logged-in user's ID from JWT payload
+const getUserId = (req) => {
+    return req.user.user_id ?? req.user.id ?? req.user.staff_id
 }
-*/
-router.post('/',async(req,res)=>{
-    try{
+
+const allowedStatus = ['pending', 'approved', 'rejected']
+
+
+// 1. ADD TEACHING LOG - STAFF ONLY
+// METHOD: POST
+// URL: http://localhost:4444/teaching/add
+// BODY:
+// {
+//     "scheduleId": 4,
+//     "topicsCovered": "Introduction to Java",
+//     "actualStartTime": "10:00:00",
+//     "actualEndTime": "12:00:00",
+//     "hoursCompleted": 2,
+//     "remarks": "Completed successfully"
+// }
+
+router.post('/add', authenticate, authorize('Staff'), async (req, res) => {
+    try {
+        const staffId = getUserId(req)
+
         const {
-            schedule_id,
-            staff_id,
-            topics_covered,
-            actual_start_time,
-            actual_end_time,
-            hours_completed,
-            remarks,
-            status,
-            reviewed_by,
-            rejection_reason,
-            reviewed_at
-        }=req.body;
+            scheduleId,
+            topicsCovered,
+            actualStartTime,
+            actualEndTime,
+            hoursCompleted,
+            remarks
+        } = req.body
 
-        const sql="INSERT INTO teaching_logs(schedule_id,staff_id,topics_covered,actual_start_time,actual_end_time,hours_completed,remarks,status,reviewed_by,rejection_reason,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)";
+        if (!scheduleId || !topicsCovered || !actualStartTime ||
+            !actualEndTime || hoursCompleted === undefined) {
+            return res.status(400).json(error("Required fields are missing"))
+        }
 
-        const [result]=await db.execute(sql,[
-            schedule_id,
-            staff_id,
-            topics_covered,
-            actual_start_time,
-            actual_end_time,
-            hours_completed,
-            remarks,
-            status || 'pending',
-            reviewed_by ?? null,
-            rejection_reason ?? null,
-            reviewed_at ?? null
+        if (!Number.isFinite(Number(hoursCompleted)) || Number(hoursCompleted) <= 0) {
+            return res.status(400).json(error("Invalid hours completed"))
+        }
+
+        // Check whether this staff member is assigned to the session
+        const [assignment] = await db.execute(
+            `SELECT * FROM schedule_staff
+             WHERE schedule_id = ? AND staff_id = ?`,
+            [scheduleId, staffId]
+        )
+
+        if (assignment.length === 0) {
+            return res.status(403).json(error("You are not assigned to this session"))
+        }
+
+        // Prevent duplicate teaching logs for the same session
+        const [existing] = await db.execute(
+            `SELECT log_id FROM teaching_logs
+             WHERE schedule_id = ? AND staff_id = ?`,
+            [scheduleId, staffId]
+        )
+
+        if (existing.length > 0) {
+            return res.status(409).json(error("Teaching log already exists for this session"))
+        }
+
+        const sql = `
+            INSERT INTO teaching_logs
+            (schedule_id, staff_id, topics_covered, actual_start_time,
+             actual_end_time, hours_completed, remarks, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+        `
+
+        const [result] = await db.execute(sql, [
+            scheduleId,
+            staffId,
+            topicsCovered,
+            actualStartTime,
+            actualEndTime,
+            hoursCompleted,
+            remarks || null
         ])
 
-        if(result.affectedRows===1)
-            res.json(success("New teaching log saved successfully."))
-        else
-            res.json(error("Teaching log not saved"))
+        res.status(201).json(success({
+            message: "Teaching log submitted successfully with pending status",
+            logId: result.insertId
+        }))
     }
-    catch(err)
-    {
-        res.json(error(err.message))
+    catch (err) {
+        res.status(500).json(error(err.message))
     }
 })
 
 
-//-------------------------------------------------------------------------------------------------------------
-// PUT update complete teaching log
-// -->http://localhost:4444/teaching/1
-/*  {
-    "schedule_id": 1,
-    "staff_id": 2,
-    "topics_covered": "Advanced Java Programming",
-    "actual_start_time": "10:00:00",
-    "actual_end_time": "13:00:00",
-    "hours_completed": 3,
-    "remarks": "Updated teaching details",
-    "status": "pending",
-    "reviewed_by": null,
-    "rejection_reason": null,
-    "reviewed_at": null
-}
-*/
-router.put("/:log_id",async(req,res)=>{
-    try{
+// 2. GET MY TEACHING LOGS - STAFF ONLY
+// METHOD: GET
+// URL:http://localhost:4444/teaching/my
+
+router.get('/my', authenticate, authorize('Staff'), async (req, res) => {
+    try {
+        const staffId = getUserId(req)
+
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs WHERE staff_id = ?`,
+            [staffId]
+        )
+
+        if (rows.length === 0)
+            return res.status(404).json(error("No teaching logs found"))
+
+        res.json(success(rows))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 3. GET ALL TEACHING LOGS - ADMIN ONLY
+// METHOD: GET
+// URL: http://localhost:4444/teaching/all
+
+router.get('/all', authenticate, authorize('Admin'), async (req, res) => {
+    try {
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs`
+        )
+
+        if (rows.length === 0)
+            return res.status(404).json(error("No teaching logs found"))
+
+        res.json(success(rows))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 4. GET TEACHING LOG BY ID - ADMIN OR OWNER STAFF
+// METHOD: GET
+// URL: http://localhost:4444/teaching/1
+
+router.get('/:logId', authenticate, authorize('Admin', 'Staff'), async (req, res) => {
+    try {
+        const { logId } = req.params
+
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs WHERE log_id = ?`,
+            [logId]
+        )
+
+        if (rows.length === 0)
+            return res.status(404).json(error("Teaching log not found"))
+
+        // Staff can view only their own log
+        if (req.user.role === 'Staff' &&
+            rows[0].staff_id !== getUserId(req)) {
+            return res.status(403).json(error("Access denied. You can view only your own logs"))
+        }
+
+        res.json(success(rows[0]))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+// 5. UPDATE TEACHING LOG - OWNER STAFF ONLY
+// Only pending or rejected logs can be edited
+// METHOD: PUT
+// URL: http://localhost:4444/teaching/1
+// BODY:
+// {
+//     "topicsCovered": "React Components, Props, State and Hooks",
+//     "actualStartTime": "10:00:00",
+//     "actualEndTime": "12:30:00",
+//     "hoursCompleted": 2.5,
+//     "remarks": "Updated teaching details"
+// }
+
+router.put('/:logId', authenticate, authorize('Staff'), async (req, res) => {
+    try {
+        const staffId = getUserId(req)
+        const { logId } = req.params
+
         const {
-            schedule_id,
-            staff_id,
-            topics_covered,
-            actual_start_time,
-            actual_end_time,
-            hours_completed,
-            remarks,
-            status,
-            reviewed_by,
-            rejection_reason,
-            reviewed_at
-        }=req.body;
+            topicsCovered,
+            actualStartTime,
+            actualEndTime,
+            hoursCompleted,
+            remarks
+        } = req.body
 
-        const sql="UPDATE teaching_logs SET schedule_id=?,staff_id=?,topics_covered=?,actual_start_time=?,actual_end_time=?,hours_completed=?,remarks=?,status=?,reviewed_by=?,rejection_reason=?,reviewed_at=? WHERE log_id=?";
+        if (!topicsCovered || !actualStartTime ||
+            !actualEndTime || hoursCompleted === undefined) {
+            return res.status(400).json(error("Required fields are missing"))
+        }
 
-        const [result]=await db.execute(sql,[
-            schedule_id,
-            staff_id,
-            topics_covered,
-            actual_start_time,
-            actual_end_time,
-            hours_completed,
-            remarks,
-            status,
-            reviewed_by ?? null,
-            rejection_reason ?? null,
-            reviewed_at ?? null,
-            req.params.log_id
+        if (!Number.isFinite(Number(hoursCompleted)) || Number(hoursCompleted) <= 0) {
+            return res.status(400).json(error("Invalid hours completed"))
+        }
+
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs WHERE log_id = ?`,
+            [logId]
+        )
+
+        if (rows.length === 0)
+            return res.status(404).json(error("Teaching log not found"))
+
+        const log = rows[0]
+
+        if (log.staff_id !== staffId)
+            return res.status(403).json(error("You can update only your own logs"))
+
+        if (!['pending', 'rejected'].includes(log.status))
+            return res.status(403).json(error("Approved logs cannot be edited"))
+
+        const sql = `
+            UPDATE teaching_logs SET
+            topics_covered = ?,
+            actual_start_time = ?,
+            actual_end_time = ?,
+            hours_completed = ?,
+            remarks = ?,
+            status = 'pending',
+            reviewed_by = NULL,
+            rejection_reason = NULL,
+            reviewed_at = NULL
+            WHERE log_id = ?
+        `
+
+        await db.execute(sql, [
+            topicsCovered,
+            actualStartTime,
+            actualEndTime,
+            hoursCompleted,
+            remarks || null,
+            logId
         ])
 
-        if(result.affectedRows===1)
-            res.json(success("Teaching log details updated successfully."))
-        else
-            res.json(error("Teaching log not found"))
+        res.json(success("Teaching log updated successfully and set to pending"))
     }
-    catch(err)
-    {
-        res.json(error(err.message))
+    catch (err) {
+        res.status(500).json(error(err.message))
     }
 })
 
 
-//-----------------------------------------------------------------------------------------------------------------------
-// PATCH update teaching log status
-//--->http://localhost:4444/teaching/1
-/* {
-    "status":"pending"
-}*/
-router.patch("/:log_id",async(req,res)=>{
-    try{
-        const {status}=req.body;
+// 6. DELETE TEACHING LOG - OWNER STAFF ONLY
+// Only pending or rejected logs can be deleted
+// METHOD: DELETE
+// URL: http://localhost:4444/teaching/1
 
-        const sql="UPDATE teaching_logs SET status=? WHERE log_id=?";
+router.delete('/:logId', authenticate, authorize('Staff'), async (req, res) => {
+    try {
+        const staffId = getUserId(req)
+        const { logId } = req.params
 
-        const [result]=await db.execute(sql,[
-            status,
-            req.params.log_id
-        ])
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs WHERE log_id = ?`,
+            [logId]
+        )
 
-        if(result.affectedRows===1)
-            res.json(success("Teaching log status updated successfully."))
-        else
-            res.json(error("Teaching log not found"))
+        if (rows.length === 0)
+            return res.status(404).json(error("Teaching log not found"))
+
+        const log = rows[0]
+
+        if (log.staff_id !== staffId)
+            return res.status(403).json(error("You can delete only your own logs"))
+
+        if (!['pending', 'rejected'].includes(log.status))
+            return res.status(403).json(error("Approved logs cannot be deleted"))
+
+        await db.execute(
+            `DELETE FROM teaching_logs WHERE log_id = ?`,
+            [logId]
+        )
+
+        res.json(success("Teaching log deleted successfully"))
     }
-    catch(err)
-    {
-        res.json(error(err.message))
-    }
-})
-
-//-------------------------------------------------------------------------------------------------------------------------
-// DELETE teaching log
-//---->http://localhost:4444/teaching/1
-router.delete("/:log_id",async(req,res)=>{
-    try{
-        const sql="DELETE FROM teaching_logs WHERE log_id=?";
-
-        const [result]=await db.execute(sql,[req.params.log_id])
-
-        if(result.affectedRows===1)
-            res.json(success("Teaching log deleted successfully."))
-        else
-            res.json(error("Teaching log not found"))
-    }
-    catch(err)
-    {
-        res.json(error(err.message))
+    catch (err) {
+        res.status(500).json(error(err.message))
     }
 })
 
 
-// Export teaching log routes
-module.exports=router;
+// 7. REVIEW TEACHING LOG - ADMIN ONLY
+// METHOD: PUT
+// URL: http://localhost:4444/logs/1/review
+//
+// APPROVE BODY:
+// {
+//     "status": "approved"
+// }
+//
+// REJECT BODY:
+// {
+//     "status": "rejected",
+//     "rejectionReason": "Please provide more details"
+// }
+
+router.put('/:logId/review', authenticate, authorize('Admin'), async (req, res) => {
+    try {
+        const { logId } = req.params
+        const { status, rejectionReason } = req.body
+
+        if (!['approved', 'rejected'].includes(status))
+            return res.status(400).json(error("Status must be approved or rejected"))
+
+        if (status === 'rejected' && !rejectionReason)
+            return res.status(400).json(error("Rejection reason is required"))
+
+        const [rows] = await db.execute(
+            `SELECT * FROM teaching_logs WHERE log_id = ?`,
+            [logId]
+        )
+
+        if (rows.length === 0)
+            return res.status(404).json(error("Teaching log not found"))
+
+        const log = rows[0]
+
+        if (log.status !== 'pending')
+            return res.status(400).json(error("Only pending logs can be reviewed"))
+
+        const adminId = getUserId(req)
+
+        await db.execute(
+            `UPDATE teaching_logs
+             SET status = ?,
+                 reviewed_by = ?,
+                 rejection_reason = ?,
+                 reviewed_at = NOW()
+             WHERE log_id = ?`,
+            [
+                status,
+                adminId,
+                status === 'rejected' ? rejectionReason : null,
+                logId
+            ]
+        )
+
+        // If approved, check whether all assigned staff logs are approved
+        if (status === 'approved') {
+            const [remaining] = await db.execute(
+                `SELECT ss.staff_id
+                 FROM schedule_staff ss
+                 LEFT JOIN teaching_logs tl
+                 ON ss.schedule_id = tl.schedule_id
+                 AND ss.staff_id = tl.staff_id
+                 WHERE ss.schedule_id = ?
+                 AND (tl.log_id IS NULL OR tl.status != 'approved')`,
+                [log.schedule_id]
+            )
+
+            // Complete schedule only when every assigned staff member is approved
+            if (remaining.length === 0) {
+                await db.execute(
+                    `UPDATE schedules SET status = 'completed'
+                     WHERE schedule_id = ?`,
+                    [log.schedule_id]
+                )
+            }
+        }
+
+        res.json(success(
+            status === 'approved'
+                ? "Teaching log approved successfully"
+                : "Teaching log rejected successfully"
+        ))
+    }
+    catch (err) {
+        res.status(500).json(error(err.message))
+    }
+})
+
+
+module.exports = router
