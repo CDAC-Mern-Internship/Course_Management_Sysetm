@@ -9,6 +9,19 @@ const router = express.Router()
 
 //http://localhost:4444/schedule/add
 // ADD DAILY SCHEDULE - Admin only
+/*
+{
+    "courseId": 1,
+    "moduleId": 1,
+    "staffIds": [1, 2],
+    "scheduleDate": "2027-01-06",
+    "startTime": "10:00:00",
+    "endTime": "12:00:00",
+    "sessionType": "theory",
+    "topic": "React Hooks Introduction",
+    "status": "scheduled"
+}
+*/
 router.post("/add", authenticate, authorize('Admin'), async (req, res) => {
 
     try {
@@ -25,13 +38,12 @@ router.post("/add", authenticate, authorize('Admin'), async (req, res) => {
         } = req.body
 
         const sql = `INSERT INTO schedules
-        (course_id, module_id, staff_id, schedule_date, start_time, end_time, session_type, topic, status, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (course_id, module_id, schedule_date, start_time, end_time, session_type, topic, status, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
         const [result] = await db.execute(sql, [
             courseId,
             moduleId,
-            staffIds[0],
             scheduleDate,
             startTime,
             endTime,
@@ -56,6 +68,7 @@ router.post("/add", authenticate, authorize('Admin'), async (req, res) => {
     }
 
 })
+
 
 
 //http://localhost:4444/schedule/all
@@ -156,6 +169,20 @@ router.get("/:scheduleId", authenticate, authorize('Admin', 'Staff'), async (req
 
 //http://localhost:4444/schedule/1
 // UPDATE DAILY SCHEDULE - Admin only
+/*
+{
+    "courseId": 1,
+    "moduleId": 1,
+    "staffIds": [2, 3],
+    "scheduleDate": "2027-01-06",
+    "startTime": "10:00:00",
+    "endTime": "12:00:00",
+    "sessionType": "theory",
+    "topic": "Advanced React Hooks",
+    "status": "scheduled"
+}
+*/ 
+
 router.put("/:scheduleId", authenticate, authorize('Admin'), async (req, res) => {
 
     try {
@@ -180,14 +207,13 @@ router.put("/:scheduleId", authenticate, authorize('Admin'), async (req, res) =>
         }
 
         const sql = `UPDATE schedules
-        SET course_id=?, module_id=?, staff_id=?, schedule_date=?,
+        SET course_id=?, module_id=?, schedule_date=?,
         start_time=?, end_time=?, session_type=?, topic=?, status=?
         WHERE schedule_id=?`
 
         const [result] = await db.execute(sql, [
             courseId,
             moduleId,
-            staffIds[0],
             scheduleDate,
             startTime,
             endTime,
@@ -222,6 +248,7 @@ router.put("/:scheduleId", authenticate, authorize('Admin'), async (req, res) =>
     }
 
 })
+
 
 
 //http://localhost:4444/schedule/1
