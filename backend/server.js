@@ -9,6 +9,7 @@ const authRoutes = require('./routes/authRoutes')
 const courseRoutes=require('./routes/courseRoutes') 
 const moduleRoutes=require('./routes/moduleRoutes') 
 const teachingRoutes=require('./routes/teaching_logRoutes')
+const scheduleRoutes=require('./routes/scheduleRoutes')
 
 //used routers
 app.use("/staff", staffRoutes)
@@ -16,6 +17,7 @@ app.use("/auth", authRoutes)
 app.use("/course",courseRoutes)
 app.use("/module",moduleRoutes)
 app.use("/teaching",teachingRoutes)
+app.use("/schedule",scheduleRoutes)
 
 
 
